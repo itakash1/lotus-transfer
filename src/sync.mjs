@@ -10,7 +10,8 @@ import { newIdentity, pairingKey } from './identity.mjs';
 const discoveryPort = 45837;
 const interval = 3_000;
 const staleAfter = 12_000;
-const discoveryContext = 'lotus-discovery-v3';
+const discoveryContext = 'lotus-discovery-v4';
+const grantIdle = 120_000;
 const namePattern = /^[\p{L}\p{N}][\p{L}\p{N}_. -]{0,63}$/u;
 
 export async function createSync({ directory, encrypt, decrypt, chooseFolder, platform = process.platform }) {
@@ -22,7 +23,7 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
   let connectionError = '';
   const statuses = new Map();
   const busy = new Map();
-  const invitations = new Map();
+  const jobs = new Map();
   const grants = new Map();
 
   await fs.mkdir(directory, { recursive: true });
@@ -64,7 +65,6 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
       hasCode: Boolean(config.identity),
       profile: config.profile,
       history: config.history,
-      invitations: [...invitations.values()].map(({ id, name, direction }) => ({ id, name, direction })),
       platform,
       folders: config.folders.map(folder => ({
         ...folder,
@@ -116,7 +116,7 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
   }
 
   async function configure(action, input) {
-    if (transition || busy.size || invitations.size) throw new Error('Дождитесь завершения текущей передачи');
+    if (transition || busy.size) throw new Error('Дождитесь завершения текущей передачи');
     transition = true;
     const previous = config;
     config = { ...config, baselines: { ...config.baselines } };
@@ -160,7 +160,8 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
         runtime.server.close();
         runtime = undefined;
       }
-      grants.clear();
+      for (const token of grants.keys()) revoke(token);
+      jobs.clear();
       connectionError = '';
       return;
     }
@@ -174,26 +175,49 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
       const key = pairingKey(config.identity, config.peerCode, decrypt);
       current = { key, controller: new AbortController(), peers: new Map() };
       current.server = await serveProjects(key, {
-        getProject: (request, address) => {
+        getProject: (request, address, response) => {
           const grant = grants.get(request.grant);
-          if (!grant || grant.project !== request.project || grant.address !== address || grant.expires < Date.now()) return;
-          return folderFor(request.project)?.paths[platform];
+          if (!grant || grant.project !== request.project || grant.address !== address ||
+              (!grant.active && grant.expires < Date.now())) return;
+          const root = folderFor(request.project)?.paths[platform];
+          if (!root) return;
+          grant.active++;
+          response.once('close', () => {
+            grant.active--;
+            grant.expires = Date.now() + grantIdle;
+          });
+          return { root, signal: grant.controller.signal };
         },
         onConfirmed: async (request, localPath, files) => {
           await saveBaseline(request.project, localPath, files);
-          grants.delete(request.grant);
+          if (grants.get(request.grant)?.hold) {
+            await record(folderFor(request.project), 'send', { text: 'Передача завершена' });
+          }
+          revoke(request.grant);
         },
         onOffer: async (request, address) => {
           const peer = await findSender(current, request, address);
-          return await incomingOffer(current, request, peer);
+          return incomingOffer(current, request, peer);
         },
+        onJob: (request, address) => {
+          const job = jobs.get(request.job);
+          if (!job || job.address !== address) return { error: 'Передача завершилась или устарела' };
+          return job.result ?? { pending: true };
+        },
+        onProgress: (project, file, bytes, total) => showProgress(project, 'send', { phase: 'transfer', file, bytes, total }),
         onProfile: localProfile
       });
       current.socket = await discover(current, id, platform, localProfile, peer => refreshProfile(current, peer));
       runtime = current;
       current.timer = setInterval(() => {
         prunePeers(current);
-        for (const [token, grant] of grants) if (grant.expires < Date.now()) grants.delete(token);
+        for (const [token, grant] of grants) {
+          if (!grant.active && grant.expires < Date.now()) {
+            if (grant.hold) statuses.set(grant.project, { text: 'Передача прервана', error: true });
+            revoke(token);
+          }
+        }
+        for (const [job, entry] of jobs) if (entry.expires < Date.now()) jobs.delete(job);
         current.announce();
       }, interval);
       current.announce();
@@ -253,10 +277,27 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
     throw new Error('Связанное устройство не найдено в локальной сети');
   }
 
-  function permit(project, peer) {
+  function permit(project, peer, hold = false) {
     const token = randomBytes(32).toString('hex');
-    grants.set(token, { project, address: peer.address, expires: Date.now() + 85_000 });
+    grants.set(token, {
+      project, address: peer.address, expires: Date.now() + grantIdle,
+      active: 0, hold, controller: new AbortController()
+    });
     return token;
+  }
+
+  function revoke(token) {
+    const grant = grants.get(token);
+    if (!grant) return;
+    grants.delete(token);
+    grant.controller.abort();
+    if (grant.hold) busy.delete(grant.project);
+  }
+
+  function showProgress(project, direction, progress) {
+    const text = progress.phase === 'compare' ? 'Проверяем файлы…'
+      : direction === 'send' ? 'Отправляем файлы…' : 'Получаем файлы…';
+    statuses.set(project, { text, progress });
   }
 
   async function receiveCopy(current, peer, folder, token) {
@@ -264,21 +305,29 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
     const saved = config.baselines[folder.key];
     const baseline = Object.assign(Object.create(null), saved?.directory === localPath ? saved.files : {});
     let backup;
-    const result = await updateCopy(peer.url, current.key, folder.key, token, localPath, baseline, current.controller.signal,
-      async (entry, hash) => {
-        baseline[entry] = hash;
-        config.baselines[folder.key] = { directory: localPath, files: baseline };
-        await save();
-      },
-      async (entry, target) => {
-        backup ??= await fs.mkdtemp(path.join(directory, 'backup-'));
-        const destination = path.join(backup, entry);
-        await fs.mkdir(path.dirname(destination), { recursive: true });
-        await fs.copyFile(target, destination);
-      });
-    await saveBaseline(folder.key, localPath, result.baseline);
-    if (backup) await pruneBackups(backup);
-    return { added: result.added, updated: result.updated, unchanged: result.unchanged, backup };
+    let applied = false;
+    try {
+      const result = await updateCopy(peer.url, current.key, folder.key, token, localPath, baseline, current.controller.signal,
+        (entry, hash) => {
+          baseline[entry] = hash;
+          applied = true;
+        },
+        async (entry, target) => {
+          backup ??= await fs.mkdtemp(path.join(directory, 'backup-'));
+          const destination = path.join(backup, entry);
+          await fs.mkdir(path.dirname(destination), { recursive: true });
+          await fs.copyFile(target, destination);
+        },
+        progress => showProgress(folder.key, 'receive', progress));
+      await saveBaseline(folder.key, localPath, result.baseline);
+      return { added: result.added, updated: result.updated, unchanged: result.unchanged, backup };
+    } catch (error) {
+      if (applied) await saveBaseline(folder.key, localPath, baseline);
+      if (backup) error.backup = backup;
+      throw error;
+    } finally {
+      if (backup) await pruneBackups(backup);
+    }
   }
 
   async function pruneBackups(latest) {
@@ -295,7 +344,7 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
 
   async function record(folder, direction, result) {
     const { added = 0, updated = 0, unchanged = 0, backup, error } = result;
-    const text = error || (added || updated
+    const text = error || result.text || (added || updated
       ? `Добавлено: ${added} · Обновлено: ${updated}`
       : `Без изменений: ${unchanged}`);
     statuses.set(folder.key, { text, error: Boolean(error) });
@@ -303,44 +352,35 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
     await save();
   }
 
-  function ask(folder, direction) {
-    const invitationId = randomBytes(16).toString('hex');
-    return new Promise(resolve => {
-      const finish = approved => {
-        clearTimeout(timer);
-        invitations.delete(invitationId);
-        resolve(approved);
-      };
-      const timer = setTimeout(() => finish(false), 45_000);
-      invitations.set(invitationId, { id: invitationId, name: folder.name, direction, finish });
-    });
-  }
-
-  async function incomingOffer(current, request, peer) {
+  function incomingOffer(current, request, peer) {
     const folder = folderFor(request.project);
     if (transition || !folder?.paths[platform] || busy.size ||
         !['send', 'receive'].includes(request.direction)) throw new Error('Устройство занято или проект недоступен');
-    if (request.direction === 'send' && !/^[a-f0-9]{64}$/.test(request.grant ?? '')) {
-      throw new Error('Некорректное разрешение на передачу');
+    if (request.direction === 'receive') {
+      busy.set(folder.key, 'send');
+      showProgress(folder.key, 'send', { phase: 'compare' });
+      return { grant: permit(folder.key, peer, true) };
     }
-    const direction = request.direction === 'send' ? 'receive' : 'send';
-    busy.set(folder.key, direction);
-    try {
-      if (!await ask(folder, direction)) throw new Error('На втором устройстве передачу не подтвердили');
-      if (direction === 'send') {
-        statuses.set(folder.key, { text: 'Передача одобрена' });
-        return { grant: permit(folder.key, peer) };
+    if (!/^[a-f0-9]{64}$/.test(request.grant ?? '')) throw new Error('Некорректное разрешение на передачу');
+    const id = randomBytes(16).toString('hex');
+    const job = { address: peer.address, expires: Infinity };
+    jobs.set(id, job);
+    busy.set(folder.key, 'receive');
+    void (async () => {
+      try {
+        const result = await receiveCopy(current, peer, folder, request.grant);
+        await record(folder, 'receive', result);
+        const { backup, ...counts } = result;
+        job.result = counts;
+      } catch (error) {
+        job.result = { error: error.message };
+        await record(folder, 'receive', { error: error.message, backup: error.backup }).catch(() => {});
+      } finally {
+        job.expires = Date.now() + grantIdle;
+        busy.delete(folder.key);
       }
-      const result = await receiveCopy(current, peer, folder, request.grant);
-      await record(folder, direction, result);
-      const { backup, ...counts } = result;
-      return counts;
-    } catch (error) {
-      await record(folder, direction, { error: error.message });
-      throw error;
-    } finally {
-      busy.delete(folder.key);
-    }
+    })();
+    return { job: id, pending: true };
   }
 
   async function runTransfer(key, direction) {
@@ -355,7 +395,7 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
       ? 'Найдено несколько устройств с этим проектом'
       : 'Откройте Lotus Transfer на втором устройстве и добавьте проект с тем же именем');
     busy.set(key, direction);
-    statuses.set(key, { text: 'Ожидание подтверждения на втором устройстве…' });
+    showProgress(key, direction, { phase: 'compare' });
     try {
       let result;
       for (const peer of candidates) {
@@ -367,13 +407,13 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
         } catch (error) {
           if (!['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT'].includes(error.cause?.code)) throw error;
         } finally {
-          if (grant) grants.delete(grant);
+          if (grant) revoke(grant);
         }
       }
       if (!result) throw new Error('Проверьте доступ Lotus Transfer к локальной сети на втором устройстве');
       await record(folder, direction, result);
     } catch (error) {
-      await record(folder, direction, { error: error.message });
+      await record(folder, direction, { error: error.message, backup: error.backup });
       throw error;
     } finally {
       busy.delete(key);
@@ -387,10 +427,6 @@ export async function createSync({ directory, encrypt, decrypt, chooseFolder, pl
     if (action === 'state') return state();
     if (action === 'chooseFolder') return { directory: await chooseFolder() };
     if (action === 'showCode') return { code: config.identity?.code ?? '' };
-    if (action === 'approve' || action === 'decline') {
-      invitations.get(input.id)?.finish(action === 'approve');
-      return state();
-    }
     if (action === 'send' || action === 'receive') await runTransfer(input.key, action);
     else if (['saveFolder', 'remove', 'generate', 'pair', 'unpair'].includes(action)) await configure(action, input);
     else throw new Error('Неизвестная команда');

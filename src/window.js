@@ -52,12 +52,28 @@ function editFolder(folder) {
   if (folder) elements.name.focus();
 }
 
+function formatBytes(bytes) {
+  const scale = bytes >= 1024 ** 3 ? 1024 ** 3 : bytes >= 1024 ** 2 ? 1024 ** 2 : 1024;
+  const unit = scale === 1024 ** 3 ? 'ГиБ' : scale === 1024 ** 2 ? 'МиБ' : 'КиБ';
+  return new Intl.NumberFormat('ru', { maximumFractionDigits: 1 }).format(bytes / scale) + ' ' + unit;
+}
+
 function folderRow(folder, settings) {
   const item = document.createElement('li');
   const description = document.createElement('div');
   const name = document.createElement('strong');
   name.textContent = folder.name;
-  description.append(name);
+  if (settings) description.append(name);
+  else {
+    const heading = document.createElement('div');
+    heading.className = 'project-heading';
+    const indicator = document.createElement('span');
+    indicator.className = 'project-indicator';
+    indicator.dataset.online = String(folder.online);
+    indicator.setAttribute('aria-hidden', 'true');
+    heading.append(indicator, name);
+    description.append(heading);
+  }
   if (settings) {
     const remote = state.profile.find(entry => entry.key === folder.key);
     for (const [label, value] of [
@@ -72,7 +88,21 @@ function folderRow(folder, settings) {
     const status = document.createElement('small');
     status.textContent = folder.status?.text || (folder.online ? 'Устройство в сети' : 'Второе устройство недоступно');
     status.dataset.error = String(Boolean(folder.status?.error));
-    description.append(document.createElement('br'), status);
+    description.append(status);
+    const progress = folder.status?.progress;
+    if (progress?.phase === 'transfer') {
+      const file = document.createElement('p');
+      file.className = 'transfer-file';
+      file.textContent = progress.file;
+      const bar = document.createElement('progress');
+      bar.setAttribute('aria-label', 'Ход передачи');
+      if (progress.total > 0) {
+        bar.max = progress.total;
+        bar.value = Math.min(progress.total, progress.bytes);
+        file.textContent += ' · ' + formatBytes(progress.bytes) + ' / ' + formatBytes(progress.total);
+      }
+      description.append(file, bar);
+    }
   }
   item.append(description);
   const controls = document.createElement('div');
@@ -87,9 +117,9 @@ function folderRow(folder, settings) {
     controls.append(edit, remove);
   } else {
     const disabled = locked || !folder.online;
-    const receive = button('Получить на устройство', disabled, () => run('receive', { key: folder.key }));
+    const receive = button('↓ Получить', disabled, () => run('receive', { key: folder.key }));
     receive.className = 'primary';
-    controls.append(receive, button('Отправить с устройства', disabled, () => run('send', { key: folder.key })));
+    controls.append(receive, button('↑ Отправить', disabled, () => run('send', { key: folder.key })));
   }
   item.append(controls);
   return item;
@@ -102,6 +132,7 @@ function render() {
     ? 'Настройте связь устройств.'
     : !state.folders.length ? 'Добавьте папку проекта.'
     : state.peers ? 'Связанные устройства в сети: ' + state.peers : 'Поиск второго устройства в локальной сети…');
+  el('sync-status').dataset.online = String(state.peers > 0 && !state.connectionError);
   el('pair-status').textContent = state.paired
     ? 'Устройства связаны.'
     : 'Создайте код на каждом устройстве и введите его на другом. Сверяйте коды напрямую между своими устройствами.';
@@ -118,22 +149,6 @@ function render() {
     list.dataset.state = signature;
     list.replaceChildren(...state.folders.map(folder => folderRow(folder, settings)));
   }
-  renderList(el('invitations'), state.invitations, invitation => {
-    const section = document.createElement('article');
-    section.className = 'card';
-    const title = document.createElement('h3');
-    title.textContent = invitation.direction === 'send' ? 'Запрос на отправку' : 'Запрос на получение';
-    const name = document.createElement('p');
-    name.textContent = invitation.name;
-    const actions = document.createElement('div');
-    actions.className = 'row';
-    const accept = button('Подтвердить', pending, () => run('approve', { id: invitation.id }));
-    accept.className = 'primary';
-    actions.append(accept, button('Отклонить', pending, () => run('decline', { id: invitation.id })));
-    section.append(title, name, actions);
-    return section;
-  }, pending);
-  el('invitations').hidden = !state.invitations.length;
   renderList(el('remote-folders'), state.profile.filter(remote => !state.folders.some(folder => folder.key === remote.key)), remote => {
     const row = document.createElement('li');
     const info = document.createElement('div');
@@ -233,6 +248,7 @@ el('folder-form').onsubmit = event => {
   event.preventDefault();
   run('saveFolder', Object.fromEntries(new FormData(event.currentTarget)), () => editFolder());
 };
+el('empty-profile').onclick = () => { selectTab(1); tabs[1].focus(); };
 el('cancel-edit').onclick = () => editFolder();
 el('choose-folder').onclick = () => run('chooseFolder', {}, result => {
   if (result.directory) el('folder-form').elements.directory.value = result.directory;

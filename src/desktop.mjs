@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { openInterface } from './interface.mjs';
 
 const appIcon = fileURLToPath(new URL('../assets/lotus-icon.png', import.meta.url));
+const windowsTrayIcon = fileURLToPath(new URL('../assets/lotus-tray.ico', import.meta.url));
 const trayTemplate = fileURLToPath(new URL('../assets/lotus-trayTemplate.png', import.meta.url));
 
 let window;
@@ -36,8 +37,9 @@ async function start() {
     window = new BrowserWindow({
       title: 'Lotus Transfer',
       icon: appIcon,
-      width: 720,
-      height: 760,
+      width: 860,
+      height: 720,
+      backgroundColor: '#0a0a0a',
       minWidth: 450,
       minHeight: 420,
       autoHideMenuBar: true,
@@ -53,7 +55,7 @@ async function start() {
       if (url !== appUrl + '/') event.preventDefault();
     });
 
-    const icon = nativeImage.createFromPath(process.platform === 'darwin' ? trayTemplate : appIcon);
+    const icon = process.platform === 'darwin' ? nativeImage.createFromPath(trayTemplate) : windowsTrayIcon;
     if (process.platform === 'darwin') icon.setTemplateImage(true);
     tray = new Tray(icon);
     tray.setToolTip('Lotus Transfer');

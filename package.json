@@ -1,6 +1,6 @@
 {
   "name": "lotus-transfer",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Local project transfer between Windows and Mac",
   "main": "src/desktop.mjs",
   "type": "module",

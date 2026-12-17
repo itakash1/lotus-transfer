@@ -5,67 +5,97 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lotus Transfer</title>
 <style>
-:root{color-scheme:dark;font:15px system-ui,sans-serif;background:#101113;color:#f5f5f4}
-*{box-sizing:border-box}
-body{margin:0 auto;max-width:900px;padding:24px clamp(18px,5vw,48px) 36px}
-header{display:flex;align-items:center;gap:12px;padding-bottom:24px}
-header svg{width:30px;height:30px}
-h1{font-size:20px;margin:0;font-weight:650;letter-spacing:-.03em}
-nav{display:flex;gap:5px;border-bottom:1px solid #303236;margin-bottom:26px}
-nav button{background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;color:#afb1b6;padding:12px 14px}
-nav button[aria-selected="true"]{border-color:#b9e4ca;color:#f5f5f4}
-section{margin-bottom:20px}
-.card{background:#191b1e;border:1px solid #303236;border-radius:14px;padding:clamp(16px,4vw,25px)}
-.hero{display:flex;align-items:center;justify-content:space-between;gap:18px}
-h2,h3,p{margin:0}
-h2{font-size:clamp(23px,4vw,30px);letter-spacing:-.035em}
-h3{font-size:16px;font-weight:650}
-p{color:#b4b6bb;line-height:1.55}
-.hero p,.card>p{margin-top:7px}
-button,input,select{font:inherit;border:1px solid #41444a;border-radius:8px;color:inherit;background:#232529;padding:9px 12px}
-button{cursor:pointer;white-space:nowrap}
-button:disabled,fieldset:disabled{opacity:.55;cursor:default}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #b9e4ca;outline-offset:2px}
-.primary{background:#b9e4ca;color:#14251c;border-color:#b9e4ca;font-weight:700;min-width:105px}
-.path-field{margin-top:14px}.path-field .row{margin-top:0}
-#overview li{align-items:flex-start;flex-direction:column}
-#overview .row{justify-content:flex-start;flex-wrap:wrap}
-fieldset{border:0;margin:13px 0 0;padding:0;min-width:0}
-.status{color:#b9e4ca;font-size:13px}
-#notice:not(:empty){border:1px solid #6f4a44;background:#302221;color:#ffd2c9;padding:12px;border-radius:8px;margin-bottom:16px}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
-.row input{flex:1;min-width:140px}
-.row select{max-width:100%}
-.folder-list{list-style:none;padding:0;margin:12px 0 0}
-.folder-list li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid #303236}
-.folder-list li div{min-width:0}
-.folder-list p,.folder-list small{overflow-wrap:anywhere}
-.folder-list p{font-size:13px}
-.folder-list small{font-size:13px;color:#b9e4ca}
-.folder-list small[data-error="true"]{color:#ffc0b4}
-.folder-list .row{margin:0;justify-content:end;flex:none}
-label{display:block;color:#ced0d4;font-size:13px;margin:0 0 5px}
-#code-display{display:block;overflow-wrap:anywhere;margin-top:10px;font:13px ui-monospace,monospace}
-[hidden]{display:none!important}
-@media(max-width:550px){.hero{align-items:flex-start;flex-direction:column}.folder-list li{align-items:start;flex-wrap:wrap}}
+:root {
+  color-scheme: dark; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  --canvas: #0a0a0a; --paper: #111; --ink: #f5f5f5; --muted: #b3b3b3;
+  --line: #303030; --accent: #f1f1f1; --raised: #191919; --hover: #242424;
+  background: var(--canvas); color: var(--ink);
+}
+* { box-sizing: border-box }
+body { margin: 0; min-height: 100vh; display: grid; grid-template-columns: 172px minmax(0, 1fr) }
+.sidebar { background: #111; color: var(--ink); border-right: 1px solid var(--line); padding: 27px 14px; min-height: 100vh }
+.brand { display: flex; align-items: center; gap: 9px; margin: 0 4px 38px }
+.brand svg { flex: 0 0 25px; width: 25px; height: 25px }
+.brand h1 { margin: 0; font-size: 15px; font-weight: 720; letter-spacing: -.025em }
+nav { display: grid; gap: 6px }
+nav button { width: 100%; text-align: left; background: transparent; color: var(--muted); border-color: transparent; padding-left: 12px }
+nav button:hover { color: #fff; background: var(--hover) }
+nav button[aria-selected="true"] { color: #fff; background: var(--hover); border-color: #555; font-weight: 650 }
+.workspace { width: 100%; max-width: 1050px; margin: 0 auto; padding: clamp(22px, 4vw, 42px) clamp(18px, 4vw, 42px) }
+section { margin-bottom: 20px }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: clamp(16px, 3vw, 24px) }
+.hero { background: var(--raised); border-color: var(--line); padding-block: 25px }
+h2, h3, p { margin: 0 }
+h2 { font-size: clamp(25px, 4vw, 36px); letter-spacing: -.055em; line-height: 1.15; font-weight: 740 }
+h3 { font-size: 17px; font-weight: 690; letter-spacing: -.025em }
+p { color: var(--muted); line-height: 1.5 }
+.card > p, .hero p { margin-top: 6px }
+.connection { display: flex; align-items: center; gap: 8px; min-height: 21px }
+.connection::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #666; flex: none }
+.connection[data-online="true"]::before { background: var(--accent); box-shadow: 0 0 0 3px #333 }
+button, input {
+  font: inherit; border: 1px solid #555; border-radius: 9px; padding: 9px 13px;
+  color: var(--ink); background: #141414;
+}
+button { cursor: pointer; white-space: nowrap; font-weight: 620 }
+button:hover:not(:disabled) { background: var(--hover); border-color: #aaa }
+button:active:not(:disabled) { filter: brightness(.95) }
+button:disabled, fieldset:disabled { opacity: .55; cursor: default }
+nav button:hover:not(:disabled) { background: var(--hover); border-color: #555 }
+button:focus-visible, input:focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+.primary { background: var(--accent); color: #101010; border-color: var(--accent) }
+.primary:hover:not(:disabled) { background: #fff; border-color: #fff }
+fieldset { border: 0; margin: 14px 0 0; padding: 0; min-width: 0 }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px }
+.row input { flex: 1; min-width: min(190px, 100%) }
+.path-field { margin-top: 15px }
+.path-field .row { margin-top: 0 }
+label { display: block; color: var(--muted); font-size: 13px; font-weight: 620; margin: 0 0 5px }
+#notice:not(:empty) { border: 1px solid #555; background: var(--raised); color: var(--ink); padding: 12px 15px; border-radius: 10px; margin-bottom: 15px }
+.folder-list { list-style: none; padding: 0; margin: 13px 0 0 }
+.folder-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0; border-top: 1px solid var(--line) }
+.folder-list li > div { min-width: 0 }
+.folder-list p, .folder-list small, .transfer-file { overflow-wrap: anywhere }
+.folder-list strong { font-size: 15px; letter-spacing: -.015em }
+.folder-list p, .folder-list small { font-size: 13px; color: var(--muted) }
+.folder-list small[data-error="true"] { color: var(--ink) }
+.folder-list .row { margin: 0; flex: none }
+#overview li { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 10px; padding-block: 14px }
+#overview .row { flex-wrap: wrap }
+#overview .row button { min-width: 108px }
+.project-heading { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.project-indicator { border-radius: 50%; width: 7px; height: 7px; background: #666 }
+.project-indicator[data-online="true"] { background: var(--accent) }
+.transfer-file { font: 12px ui-monospace, monospace; color: var(--muted); margin-top: 4px }
+progress { display: block; width: 100%; max-width: 460px; height: 7px; margin-top: 8px; accent-color: var(--accent) }
+#code-display { display: block; overflow-wrap: anywhere; margin: 12px 0 8px; padding: 10px; border-radius: 8px; background: #101010; border: 1px solid var(--line); font: 13px ui-monospace, monospace }
+[hidden] { display: none !important }
+@media (max-width: 620px) {
+  body { display: block }
+  .sidebar { min-height: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 16px; border-right: 0; border-bottom: 1px solid var(--line) }
+  .brand { margin: 0 }
+  nav { display: flex; gap: 4px }
+  nav button { width: auto; padding: 7px 9px }
+  .folder-list li { align-items: start; flex-wrap: wrap }
+}
 </style>
 <script src="/window.js" defer></script>
 </head>
 <body>
-<header><!-- lotus --><h1>Lotus Transfer</h1></header>
+<aside class="sidebar"><header class="brand"><!-- lotus --><h1>Lotus Transfer</h1></header>
 <nav role="tablist" aria-label="Разделы">
   <button id="main-tab" type="button" role="tab" aria-selected="true" aria-controls="main-panel">Главная</button>
   <button id="settings-tab" type="button" role="tab" aria-selected="false" aria-controls="settings-panel" tabindex="-1">Профиль</button>
-</nav>
+</nav></aside>
+<div class="workspace">
 <div id="notice" role="alert"></div>
-<section id="invitations" aria-label="Запросы на передачу" hidden></section>
 <main id="main-panel" role="tabpanel" aria-labelledby="main-tab">
   <section class="card hero">
-    <div><h2>Синхронизация</h2><p id="sync-status" role="status">Загрузка настроек…</p></div>
+    <h2>Передача проектов</h2><p id="sync-status" class="connection" role="status">Загрузка настроек…</p>
   </section>
   <section class="card">
     <h3>Проекты</h3>
-    <p id="empty">Добавьте папку в профиле.</p>
+    <div id="empty"><p>Добавьте папку проекта для передачи.</p><div class="row"><button id="empty-profile" type="button">Открыть профиль</button></div></div>
     <ul id="overview" class="folder-list"></ul>
   </section>
 </main>
@@ -104,5 +134,6 @@ label{display:block;color:#ced0d4;font-size:13px;margin:0 0 5px}
     <ul id="history" class="folder-list"></ul>
   </section>
 </main>
+</div>
 </body>
 </html>
