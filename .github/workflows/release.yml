@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run dist -- --mac dmg --arm64 --x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-installers
+          path: dist/*.dmg
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run dist -- --win nsis --x64 --arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers
+          path: dist/*-Setup.exe
+          if-no-files-found: error
+  publish:
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish tested installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          test "$VERSION_TAG" = "v$version"
+          if gh release view "$VERSION_TAG" >/dev/null 2>&1; then exit 0; fi
+          cd release
+          sha256sum -- *.dmg *-Setup.exe > SHA256SUMS
+          gh release create "$VERSION_TAG" --verify-tag --title "Lotus Transfer $VERSION_TAG" \
+            --notes-file ../RELEASE_NOTES.md --prerelease *.dmg *-Setup.exe SHA256SUMS

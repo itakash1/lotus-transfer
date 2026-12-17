@@ -1,0 +1,17 @@
+node_modules/
+dist/
+installers/
+*.log
+.DS_Store
+Thumbs.db
+.env
+.env.*
+/Lotus-Transfer-*.dmg
+/Lotus-Transfer-*-Setup.exe
+
+/sync.json
+/backup-*/
+*.pem
+*.key
+*.p12
+*.pfx

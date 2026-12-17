@@ -1,0 +1,41 @@
+{
+  "name": "lotus-transfer",
+  "version": "0.6.0",
+  "description": "Local project transfer between Windows and Mac",
+  "main": "src/desktop.mjs",
+  "type": "module",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node scripts/build.mjs",
+    "check": "node --check src/desktop.mjs && node --check src/identity.mjs && node --check src/interface.mjs && node --check src/sync.mjs && node --check src/transfer.mjs && node --check src/window.js && node --check scripts/build.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^42.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.projecttransfer.desktop",
+    "productName": "Lotus Transfer",
+    "files": [
+      "src/*",
+      "assets/*",
+      "package.json"
+    ],
+    "mac": {
+      "target": "dmg",
+      "identity": "-",
+      "artifactName": "Lotus-Transfer-${version}-mac-${arch}.dmg",
+      "icon": "assets/lotus-icon.png"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/lotus-icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Lotus-Transfer-${version}-windows-${arch}-Setup.exe"
+    }
+  }
+}
