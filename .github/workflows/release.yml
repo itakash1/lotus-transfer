@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +44,7 @@ jobs:
           path: dist/*-Setup.exe
           if-no-files-found: error
   publish:
+    if: github.ref_type == 'tag'
     needs: [mac, windows]
     runs-on: ubuntu-latest
     permissions:

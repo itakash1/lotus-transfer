@@ -14,6 +14,7 @@ try {
     const child = spawn(process.execPath, [
       builder,
       ...process.argv.slice(2),
+      '--publish=never',
       '--config.directories.output=' + staging
     ], { cwd: root, stdio: 'inherit' });
     child.once('error', reject);
